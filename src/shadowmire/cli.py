@@ -32,7 +32,7 @@ from .filters import (
     PackageInclusionChecker,
 )
 from .simple import get_existing_hrefs
-from .sync.base import SyncBase, serial_to_record
+from .sync.base import SyncBase, UpdateDisposition, serial_to_record
 from .sync.plain_http import SyncPlainHTTP
 from .sync.pypi import SyncPyPI
 
@@ -559,6 +559,8 @@ def do_update(
     serial = serial_to_record(result)
     if serial is not None:
         syncer.record_local_update(package_name, serial, True)
+    elif result is UpdateDisposition.FAILED:
+        ctx.exit(1)
 
 
 @cli.command(help="Manual remove given package for debugging purpose")

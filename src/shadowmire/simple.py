@@ -138,7 +138,8 @@ def generate_html_simple_page(package_meta: dict, core_metadata_map: dict) -> st
                 file_tags += ' data-yanked=""'
         if core_metadata_map.get(release["filename"], False):
             metadata = core_metadata_map[release["filename"]]
-            if metadata.get(DIGEST_NAME):
+            # The Simple API allows true for metadata without hashes, or a dictionary of hashes.
+            if isinstance(metadata, dict) and metadata.get(DIGEST_NAME):
                 digest = html.escape(metadata[DIGEST_NAME])
                 file_tags += (
                     f' data-dist-info-metadata="{DIGEST_NAME}={digest}"'

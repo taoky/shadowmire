@@ -12,7 +12,7 @@ from click.testing import CliRunner
 
 from shadowmire import cancellation
 from shadowmire.cli import cli
-from shadowmire.sync.base import Plan, SyncBase, Updated
+from shadowmire.sync.base import Plan, SyncBase, Updated, UpdateDisposition
 
 
 @pytest.fixture(autouse=True)
@@ -145,21 +145,41 @@ def test_signal_exits_with_blocked_worker_and_saves_state(tmp_path, command, sig
     assert not (tmp_path / "local.db.serial").exists()
 
 
-def test_manual_update_commits_worker_result_on_main_thread(tmp_path, monkeypatch):
-    class SuccessfulSync(SyncBase):
-        def do_update(self, package_name, file_inclusion_checker, package_files_included, use_db=True):
+@pytest.mark.parametrize(
+    ("outcome", "exit_code", "row"),
+    [
+        (Updated(42), 0, (42, 42)),
+        (UpdateDisposition.FAILED, 1, None),
+        (UpdateDisposition.DEFERRED, 0, None),
+        (UpdateDisposition.IGNORED, 0, (-1, -1)),
+    ],
+)
+def test_manual_update_commits_worker_result_on_main_thread(
+    tmp_path, monkeypatch, outcome, exit_code, row
+):
+    class ManualSync(SyncBase):
+        def do_update(
+            self,
+            package_name,
+            file_inclusion_checker,
+            package_files_included,
+            use_db=True,
+        ):
             assert not use_db
-            return Updated(42)
+            return outcome
 
     monkeypatch.setattr(
-        "shadowmire.cli.get_syncer", lambda p, db, *a: SuccessfulSync(p, db, True)
+        "shadowmire.cli.get_syncer", lambda p, db, *a: ManualSync(p, db, True)
     )
     result = CliRunner().invoke(cli, ["--repo", str(tmp_path), "do-update", "demo"])
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == exit_code, result.output
     with sqlite3.connect(tmp_path / "local.db") as db:
-        assert db.execute(
-            "SELECT value, file_serial FROM local WHERE key='demo'"
-        ).fetchone() == (42, 42)
+        assert (
+            db.execute(
+                "SELECT value, file_serial FROM local WHERE key='demo'"
+            ).fetchone()
+            == row
+        )
 
 
 def test_completed_iterator_preserves_errors_and_deduplicates():

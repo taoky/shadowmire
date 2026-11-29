@@ -31,6 +31,7 @@ from ..constants import (
     WORKERS,
 )
 from ..database import LocalVersionKV
+from ..errors import PackageNotFoundError
 from ..filesystem import (
     MAX_FILENAME_BYTES,
     ignore_unrepresentable_path,
@@ -87,7 +88,7 @@ class Plan:
     update: list[str]
     # Remove only package files while retaining project metadata (metadata-only).
     package_remove: list[str]
-    # Persist already-verified file states without performing package IO.
+    # File states found by the scan, including repairs pending before downloads start.
     package_state_update: dict[str, int]
     # Upstream serial written to the root simple indexes after applying the plan.
     remote_last_serial: int
@@ -135,13 +136,11 @@ class SyncBase:
                         return True
         return False
 
-    def reject_project(self, package_name: str, use_db: bool) -> UpdateDisposition:
+    def reject_project(self, package_name: str) -> UpdateDisposition:
         self.do_remove(package_name, use_db=False)
         for suffix in (".new", ".new.tmp", ".tmp"):
             with ignore_unrepresentable_path():
                 (self.jsonmeta_dir / (package_name + suffix)).unlink(missing_ok=True)
-        if use_db:
-            self.record_local_update(package_name, PACKAGE_NOT_FOUND_SERIAL, False)
         return UpdateDisposition.IGNORED
 
     def filter_remote(
@@ -219,6 +218,7 @@ class SyncBase:
                             package_remove.append(package_name)
                         elif action == "update":
                             package_update.append(package_name)
+                            package_state_update[package_name] = PACKAGE_FILES_PENDING
                         elif package_inclusion_checker.includes_package_files(
                             package_name
                         ):
@@ -482,6 +482,13 @@ class SyncBase:
                     consistent = future.result()
                     if not consistent:
                         to_update.append(package_name)
+                        if (
+                            self.sync_packages
+                            and package_inclusion_checker.includes_package_files(
+                                package_name
+                            )
+                        ):
+                            package_state_update[package_name] = PACKAGE_FILES_PENDING
                     elif not package_inclusion_checker.includes_package_files(
                         package_name
                     ):
@@ -530,8 +537,9 @@ class SyncBase:
             ):
                 _, package_name = futures[future]
                 try:
-                    serial = serial_to_record(future.result())
-                    if serial:
+                    result = future.result()
+                    serial = serial_to_record(result)
+                    if serial is not None:
                         self.record_local_update(
                             package_name,
                             serial,
@@ -539,6 +547,8 @@ class SyncBase:
                                 package_name
                             ),
                         )
+                    elif result is UpdateDisposition.FAILED:
+                        success = False
                 except Exception:
                     logger.warning(
                         "%s generated an exception", package_name, exc_info=True
@@ -654,6 +664,80 @@ class SyncBase:
         package_files_included: bool,
         use_db: bool = True,
     ) -> UpdateStatus:
+        """Return the same outcome whether this caller or the main thread records it."""
+        result = self._update_project(
+            package_name, file_inclusion_checker, package_files_included
+        )
+        if use_db:
+            serial = serial_to_record(result)
+            if serial is not None:
+                self.record_local_update(package_name, serial, package_files_included)
+        return result
+
+    def _update_project(
+        self,
+        package_name: str,
+        file_inclusion_checker: FileInclusionChecker,
+        package_files_included: bool,
+    ) -> UpdateStatus:
+        logger.info("updating %s", package_name)
+        if self.filename_too_long(package_name, package_name):
+            return self.reject_project(package_name)
+        try:
+            original = self.get_package_metadata(package_name)
+        except PackageNotFoundError:
+            return self.handle_missing_project(package_name)
+        if self.release_names_too_long(package_name, original):
+            return self.reject_project(package_name)
+
+        try:
+            core_metadata = self.get_core_metadata_map(
+                self.get_package_simple(package_name)
+            )
+        except PackageNotFoundError:
+            # Some upstreams do not implement the JSON Simple API.
+            core_metadata = {}
+        filtered = file_inclusion_checker.get_filtered_meta(package_name, original)
+        project_dir = self.simple_dir / package_name
+        obsolete = []
+        if not package_files_included:
+            obsolete = get_existing_hrefs(project_dir) or []
+        elif self.sync_packages:
+            release_files = get_release_files(filtered)
+            previous = get_existing_hrefs(project_dir) or []
+            current = {file_url_to_local_url(file["url"]) for file in release_files}
+            obsolete = [
+                (href, metadata) for href, metadata in previous if href not in current
+            ]
+            for file in cancellable_iter(release_files):
+                url = file["url"]
+                dest = Path(normpath(project_dir / file_url_to_local_path(url)))
+                if not self.skip_this_package(file, dest):
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    if not self.download_package_file(url, dest):
+                        return UpdateDisposition.FAILED
+                if core_metadata.get(file["filename"]):
+                    sidecar = dest.with_name(dest.name + ".metadata")
+                    if not sidecar.exists() and not self.download_package_file(
+                        url + ".metadata", sidecar
+                    ):
+                        return UpdateDisposition.FAILED
+
+        project_dir.mkdir(exist_ok=True)
+        self.publish_project(project_dir, original, filtered, core_metadata)
+        # Keep every link in the previous index usable until publication succeeds.
+        self.remove_package_files_from_hrefs(project_dir, obsolete)
+        return Updated(filtered["last_serial"])
+
+    def handle_missing_project(self, package_name: str) -> UpdateDisposition:
+        return UpdateDisposition.FAILED
+
+    def download_package_file(self, url: str, dest: Path) -> bool:
+        raise NotImplementedError
+
+    def publish_project(
+        self, project_dir: Path, original: dict, filtered: dict, core_metadata: dict
+    ) -> None:
         raise NotImplementedError
 
     def write_meta_to_simple(
@@ -716,23 +800,11 @@ class SyncBase:
             f.write(str(index_serial))
         self.local_db.dump_json()
 
-    def skip_this_package(self, i: dict, dest: Path, has_metadata: bool) -> bool:
-        """
-        A helper function for subclasses implementing do_update().
-        As existence check is also done with stat(), this would not bring extra I/O overhead.
-        Returns if skip this package or not.
-        """
+    def skip_this_package(self, file: dict, dest: Path) -> bool:
+        """Reuse a distribution when its size matches or upstream omitted the size."""
         try:
-            if has_metadata:
-                m_dest = dest.with_name(dest.name + ".metadata")
-                if not m_dest.exists():
-                    logger.warning(
-                        "metadata %s not exists locally, so the package would still be downloaded.",
-                        dest,
-                    )
-                    return False
             dest_size = dest.stat().st_size
-            i_size = i.get("size", -1)
+            i_size = file.get("size", -1)
             if i_size == -1:
                 return True
             if dest_size == i_size:
