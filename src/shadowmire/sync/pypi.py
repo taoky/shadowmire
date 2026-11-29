@@ -4,12 +4,12 @@ from os.path import normpath
 from pathlib import Path
 from urllib.parse import unquote
 
+from ..cancellation import cancellable_iter
 from ..constants import (
     IGNORE_THRESHOLD,
     PACKAGE_FILES_METADATA_ONLY,
     PACKAGE_NOT_FOUND_SERIAL,
 )
-from ..cancellation import cancellable_iter
 from ..database import LocalVersionKV
 from ..errors import PackageNotFoundError
 from ..filesystem import overwrite

@@ -12,6 +12,13 @@ from urllib.parse import unquote
 
 from tqdm import tqdm
 
+from ..cancellation import (
+    CancellableExecutor,
+    cancellable_completed,
+    cancellable_iter,
+    checkpoint,
+    run_in_worker,
+)
 from ..constants import (
     IOWORKERS,
     LOCAL_DB_SERIAL_NAME,
@@ -21,13 +28,6 @@ from ..constants import (
     PACKAGE_FILES_PENDING,
     PACKAGE_NOT_FOUND_SERIAL,
     WORKERS,
-)
-from ..cancellation import (
-    CancellableExecutor,
-    cancellable_completed,
-    cancellable_iter,
-    checkpoint,
-    run_in_worker,
 )
 from ..database import LocalVersionKV
 from ..filesystem import (

@@ -1,11 +1,11 @@
 import json
 import os
-from pathlib import Path
 import selectors
 import signal
 import sqlite3
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -126,6 +126,7 @@ def test_signal_exits_with_blocked_worker_and_saves_state(tmp_path, command, sig
     )
     try:
         with selectors.DefaultSelector() as selector:
+            assert proc.stdout
             selector.register(proc.stdout, selectors.EVENT_READ)
             assert selector.select(timeout=5), "worker did not start"
             assert proc.stdout.readline().strip() == "READY"
@@ -146,7 +147,7 @@ def test_signal_exits_with_blocked_worker_and_saves_state(tmp_path, command, sig
 
 def test_manual_update_commits_worker_result_on_main_thread(tmp_path, monkeypatch):
     class SuccessfulSync(SyncBase):
-        def do_update(self, name, checker, package_files_included, use_db=True):
+        def do_update(self, package_name, file_inclusion_checker, package_files_included, use_db=True):
             assert not use_db
             return 42
 

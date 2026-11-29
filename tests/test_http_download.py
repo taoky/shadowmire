@@ -22,7 +22,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.wfile.write(BODY)
 
-    def log_message(self, *args):
+    def log_message(self, format: str, *args):
         pass
 
 
