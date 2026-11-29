@@ -22,7 +22,7 @@ from ..simple import (
     get_existing_hrefs,
     get_release_files,
 )
-from .base import SyncBase
+from .base import SyncBase, Updated, UpdateDisposition, UpdateStatus
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ class SyncPyPI(SyncBase):
         file_inclusion_checker: FileInclusionChecker,
         package_files_included: bool,
         use_db: bool = True,
-    ) -> int | None:
+    ) -> UpdateStatus:
         logger.info("updating %s", package_name)
         if self.filename_too_long(package_name, package_name):
             return self.reject_project(package_name, use_db)
@@ -87,7 +87,7 @@ class SyncPyPI(SyncBase):
                     recorded_serial,
                     self.last_serial,
                 )
-                return None
+                return UpdateDisposition.DEFERRED
 
             logger.warning(
                 "%s missing from upstream (its serial %s, remote last serial %s), remove and ignore in the future.",
@@ -97,14 +97,13 @@ class SyncPyPI(SyncBase):
             )
             # try remove it locally, if it does not exist upstream
             self.do_remove(package_name, use_db=False)
-            if not use_db:
-                return PACKAGE_NOT_FOUND_SERIAL
-            self.local_db.set_with_file_serial(
-                package_name,
-                PACKAGE_NOT_FOUND_SERIAL,
-                PACKAGE_FILES_METADATA_ONLY,
-            )
-            return None
+            if use_db:
+                self.local_db.set_with_file_serial(
+                    package_name,
+                    PACKAGE_NOT_FOUND_SERIAL,
+                    PACKAGE_FILES_METADATA_ONLY,
+                )
+            return UpdateDisposition.IGNORED
         if self.release_names_too_long(package_name, meta_original):
             return self.reject_project(package_name, use_db)
         if not exists:
@@ -157,7 +156,7 @@ class SyncPyPI(SyncBase):
                 success, _resp = download(self.session, url, dest)
                 if not success:
                     logger.warning("skipping %s as it fails downloading", package_name)
-                    return None
+                    return UpdateDisposition.FAILED
 
                 # PEP 658: Download metadata file if available
                 if has_metadata:
@@ -180,4 +179,4 @@ class SyncPyPI(SyncBase):
         if use_db:
             self.record_local_update(package_name, last_serial, package_files_included)
 
-        return last_serial
+        return Updated(last_serial)

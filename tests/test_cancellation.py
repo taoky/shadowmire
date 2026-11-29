@@ -12,7 +12,7 @@ from click.testing import CliRunner
 
 from shadowmire import cancellation
 from shadowmire.cli import cli
-from shadowmire.sync.base import Plan, SyncBase
+from shadowmire.sync.base import Plan, SyncBase, Updated
 
 
 @pytest.fixture(autouse=True)
@@ -62,7 +62,7 @@ import sys, time
 from pathlib import Path
 import shadowmire.cli as cli
 from shadowmire.database import LocalVersionKV
-from shadowmire.sync.base import SyncBase, Plan
+from shadowmire.sync.base import SyncBase, Plan, Updated
 
 repo = Path(sys.argv[1])
 command = sys.argv[2]
@@ -81,7 +81,7 @@ class SlowSync(SyncBase):
         assert kw.get("use_db", a[3] if len(a) > 3 else True) is False
         print("READY", flush=True)
         time.sleep(30)
-        return 9
+        return Updated(9)
 
     def fetch_remote_versions(self):
         print("READY", flush=True)
@@ -149,7 +149,7 @@ def test_manual_update_commits_worker_result_on_main_thread(tmp_path, monkeypatc
     class SuccessfulSync(SyncBase):
         def do_update(self, package_name, file_inclusion_checker, package_files_included, use_db=True):
             assert not use_db
-            return 42
+            return Updated(42)
 
     monkeypatch.setattr(
         "shadowmire.cli.get_syncer", lambda p, db, *a: SuccessfulSync(p, db, True)

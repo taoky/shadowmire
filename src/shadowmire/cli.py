@@ -32,7 +32,7 @@ from .filters import (
     PackageInclusionChecker,
 )
 from .simple import get_existing_hrefs
-from .sync.base import SyncBase
+from .sync.base import SyncBase, serial_to_record
 from .sync.plain_http import SyncPlainHTTP
 from .sync.pypi import SyncPyPI
 
@@ -548,7 +548,7 @@ def do_update(
     syncer = get_syncer(
         basedir, local_db, sync_packages, shadowmire_upstream, use_pypi_index
     )
-    serial = run_in_worker(
+    result = run_in_worker(
         lambda: syncer.do_update(
             package_name,
             file_inclusion_checker,
@@ -556,6 +556,7 @@ def do_update(
             use_db=False,
         )
     )
+    serial = serial_to_record(result)
     if serial is not None:
         syncer.record_local_update(package_name, serial, True)
 

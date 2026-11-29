@@ -12,7 +12,7 @@ from shadowmire.filters import (
     PackageFilterRule,
     PackageInclusionChecker,
 )
-from shadowmire.sync.base import Plan, SyncBase
+from shadowmire.sync.base import Plan, SyncBase, Updated
 from shadowmire.sync.pypi import SyncPyPI
 
 
@@ -287,7 +287,7 @@ class StubSync(SyncBase):
         use_db=True,
     ):
         self.updates.append((package_name, package_files_included))
-        return self.remote[package_name]
+        return Updated(self.remote[package_name])
 
 
 def write_simple_project(basedir, package_name, filename, has_metadata=True):
@@ -445,14 +445,14 @@ class TestPackageFilePlan:
         file_checker = Mock()
         file_checker.get_filtered_meta.side_effect = lambda _name, meta: meta
 
-        serial = syncer.do_update(
+        result = syncer.do_update(
             "other",
             file_checker,
             package_files_included=False,
             use_db=False,
         )
 
-        assert serial == 2
+        assert result == Updated(2)
         assert not package_path.exists()
         assert not metadata_path.exists()
         assert (tmp_path / "simple" / "other" / "index.v1_json").exists()

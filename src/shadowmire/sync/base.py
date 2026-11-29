@@ -4,6 +4,7 @@ import os
 import sys
 import time
 from dataclasses import dataclass
+from enum import Enum, auto
 from itertools import islice
 from os.path import normpath
 from pathlib import Path
@@ -50,6 +51,30 @@ from ..simple import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Updated:
+    """The project indexes were published at this upstream serial."""
+
+    serial: int
+
+
+class UpdateDisposition(Enum):
+    IGNORED = auto()  # Mark the project as excluded in the local database.
+    DEFERRED = auto()  # Recheck on a later sync.
+    FAILED = auto()  # The project update could not be completed.
+
+
+UpdateStatus = Updated | UpdateDisposition
+
+
+def serial_to_record(result: UpdateStatus) -> int | None:
+    if isinstance(result, Updated):
+        return result.serial
+    if result is UpdateDisposition.IGNORED:
+        return PACKAGE_NOT_FOUND_SERIAL
+    return None
 
 
 @dataclass
@@ -110,14 +135,14 @@ class SyncBase:
                         return True
         return False
 
-    def reject_project(self, package_name: str, use_db: bool) -> int:
+    def reject_project(self, package_name: str, use_db: bool) -> UpdateDisposition:
         self.do_remove(package_name, use_db=False)
         for suffix in (".new", ".new.tmp", ".tmp"):
             with ignore_unrepresentable_path():
                 (self.jsonmeta_dir / (package_name + suffix)).unlink(missing_ok=True)
         if use_db:
             self.record_local_update(package_name, PACKAGE_NOT_FOUND_SERIAL, False)
-        return PACKAGE_NOT_FOUND_SERIAL
+        return UpdateDisposition.IGNORED
 
     def filter_remote(
         self, remote: dict[str, int], package_inclusion_checker: PackageInclusionChecker
@@ -505,7 +530,7 @@ class SyncBase:
             ):
                 _, package_name = futures[future]
                 try:
-                    serial = future.result()
+                    serial = serial_to_record(future.result())
                     if serial:
                         self.record_local_update(
                             package_name,
@@ -628,7 +653,7 @@ class SyncBase:
         file_inclusion_checker: FileInclusionChecker,
         package_files_included: bool,
         use_db: bool = True,
-    ) -> int | None:
+    ) -> UpdateStatus:
         raise NotImplementedError
 
     def write_meta_to_simple(

@@ -8,7 +8,7 @@ import pytest
 from shadowmire.constants import PACKAGE_FILES_METADATA_ONLY, PACKAGE_NOT_FOUND_SERIAL
 from shadowmire.database import LocalVersionKV
 from shadowmire.filters import FileInclusionChecker, PackageInclusionChecker
-from shadowmire.sync.base import SyncBase
+from shadowmire.sync.base import SyncBase, Updated, UpdateDisposition
 from shadowmire.sync.plain_http import SyncPlainHTTP
 from shadowmire.sync.pypi import SyncPyPI
 
@@ -64,15 +64,15 @@ def test_filename_boundary(syncer, length):
         "files": [{"filename": filename, "core-metadata": {"sha256": "abcd"}}]
     }
 
-    serial = syncer.do_update("demo", file_checker(), True)
+    result = syncer.do_update("demo", file_checker(), True)
 
     if length == 240:
-        assert serial == 42
+        assert result == Updated(42)
         assert (syncer.packages_dir / filename).is_file()
         assert (syncer.packages_dir / (filename + ".metadata")).is_file()
         assert syncer.local_db.get("demo") == 42
     else:
-        assert serial == PACKAGE_NOT_FOUND_SERIAL
+        assert result is UpdateDisposition.IGNORED
         assert syncer.local_db.get("demo") == PACKAGE_NOT_FOUND_SERIAL
         assert syncer.local_db.dump_file_serials(skip_invalid=False) == {
             "demo": PACKAGE_FILES_METADATA_ONLY
@@ -93,7 +93,10 @@ def test_rejection_precedes_file_filters_and_download_policy(
 ):
     syncer.sync_packages = sync_files
     provide_metadata(syncer, metadata("a" * 241))
-    assert syncer.do_update("demo", file_checker((".*",)), included) == -1
+    assert (
+        syncer.do_update("demo", file_checker((".*",)), included)
+        is UpdateDisposition.IGNORED
+    )
     assert syncer.local_db.get("demo") == -1
 
 
@@ -103,14 +106,14 @@ def test_rejection_precedes_file_filters_and_download_policy(
 )
 def test_encoded_filenames_and_decoded_url_components(syncer, filename, url_name):
     provide_metadata(syncer, metadata(filename, url_name=url_name))
-    assert syncer.do_update("demo", file_checker(), True) == -1
+    assert syncer.do_update("demo", file_checker(), True) is UpdateDisposition.IGNORED
 
 
 @pytest.mark.parametrize("length", [241, 300])
 def test_overlong_project_name_is_rejected_before_fetch(syncer, length):
     syncer.get_package_metadata = Mock(side_effect=AssertionError("unexpected fetch"))
     name = "a" * length
-    assert syncer.do_update(name, file_checker(), True) == -1
+    assert syncer.do_update(name, file_checker(), True) is UpdateDisposition.IGNORED
     assert syncer.local_db.get(name) == -1
     syncer.get_package_metadata.assert_not_called()
 
@@ -118,7 +121,7 @@ def test_overlong_project_name_is_rejected_before_fetch(syncer, length):
 def test_project_name_at_limit_is_accepted(syncer):
     name = "a" * 240
     provide_metadata(syncer, metadata("ok.whl", name))
-    assert syncer.do_update(name, file_checker(), True) == 42
+    assert syncer.do_update(name, file_checker(), True) == Updated(42)
     assert (syncer.jsonmeta_dir / name).is_file()
     assert (syncer.simple_dir / name / "index.v1_json").is_file()
 
@@ -146,7 +149,7 @@ def test_rejection_removes_old_project_and_staging_files(syncer):
     syncer.local_db.set_with_file_serial("demo", 1, 1)
     provide_metadata(syncer, metadata("a" * 241))
 
-    assert syncer.do_update("demo", file_checker(), True) == -1
+    assert syncer.do_update("demo", file_checker(), True) is UpdateDisposition.IGNORED
 
     assert not project_dir.exists()
     assert not old_file.exists()

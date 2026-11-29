@@ -20,7 +20,7 @@ from ..simple import (
     get_existing_hrefs,
     get_release_files,
 )
-from .base import SyncBase
+from .base import SyncBase, Updated, UpdateDisposition, UpdateStatus
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +104,7 @@ class SyncPlainHTTP(SyncBase):
         file_inclusion_checker: FileInclusionChecker,
         package_files_included: bool,
         use_db: bool = True,
-    ) -> int | None:
+    ) -> UpdateStatus:
         logger.info("updating %s", package_name)
         if self.filename_too_long(package_name, package_name):
             return self.reject_project(package_name, use_db)
@@ -113,7 +113,7 @@ class SyncPlainHTTP(SyncBase):
         try:
             meta_original = self.get_package_metadata(package_name)
         except PackageNotFoundError:
-            return None
+            return UpdateDisposition.FAILED
         if self.release_names_too_long(package_name, meta_original):
             return self.reject_project(package_name, use_db)
         package_simple_path.mkdir(exist_ok=True)
@@ -171,12 +171,12 @@ class SyncPlainHTTP(SyncBase):
                                 "skipping %s as it fails downloading (from pypi)",
                                 package_name,
                             )
-                            return None
+                            return UpdateDisposition.FAILED
                     else:
                         logger.warning(
                             "skipping %s as it fails downloading", package_name
                         )
-                        return None
+                        return UpdateDisposition.FAILED
 
                 # PEP 658: Download metadata file if available
                 if has_metadata:
@@ -217,4 +217,4 @@ class SyncPlainHTTP(SyncBase):
         if use_db:
             self.record_local_update(package_name, last_serial, package_files_included)
 
-        return last_serial
+        return Updated(last_serial)

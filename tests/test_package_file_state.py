@@ -11,7 +11,7 @@ from shadowmire.filters import (
     PACKAGE_FILTER,
     PackageInclusionChecker,
 )
-from shadowmire.sync.base import SyncBase
+from shadowmire.sync.base import SyncBase, Updated
 
 
 class StateSync(SyncBase):
@@ -31,7 +31,7 @@ class StateSync(SyncBase):
         use_db=True,
     ):
         self.updates.append((package_name, package_files_included))
-        return self.remote[package_name]
+        return Updated(self.remote[package_name])
 
 
 def checker():
